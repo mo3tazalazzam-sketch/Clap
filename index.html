@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>كاشف التصفيق</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#240046;color:#fff;font-family:system-ui,sans-serif}
+video,canvas{position:fixed;inset:0;width:100%;height:100%}
+video{object-fit:cover;transform:scaleX(-1)}
+#ui{position:fixed;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom));padding:0 16px;display:flex;flex-direction:column;gap:10px;align-items:center}
+#sens{width:70%}
+label{font-size:14px;text-shadow:0 1px 4px #000}
+#reset{font:700 16px system-ui;padding:8px 22px;border:0;border-radius:99px;background:#ffffffcc;color:#240046}
+#start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;text-align:center;padding:24px;background:#240046}
+#go{font:800 28px system-ui;padding:16px 48px;border:0;border-radius:99px;background:#ff9e00;color:#240046}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui">
+  <label>الحساسية <input id="sens" type="range" min="1" max="10" value="5"></label>
+  <button id="reset">تصفير العدّاد</button>
+</div>
+<div id="start">
+  <h1>👏 كاشف التصفيق</h1>
+  <p id="msg">صفّق بيديك وسأعدّ التصفيقات</p>
+  <button id="go">ابدأ</button>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const cv=$('c'),g=cv.getContext('2d');
+const video=document.createElement('video');video.muted=true;video.playsInline=true;
+let W,H,an,buf,count=0,level=0,floor=.01,lastClap=0,flash=0,pop=0,parts=[],times=[],bars=[];
+const colors=['#ff006e','#ffbe0b','#3a86ff','#8338ec','#06d6a0','#fb5607'];
+
+function resize(){W=cv.width=innerWidth;H=cv.height=innerHeight}
+addEventListener('resize',resize);resize();
+
+function burst(power){
+  const n=30+Math.min(60,power*80|0);
+  for(let i=0;i<n;i++){
+    const a=Math.random()*Math.PI*2,v=200+Math.random()*500;
+    parts.push({x:W/2,y:H*.42,dx:Math.cos(a)*v,dy:Math.sin(a)*v-200,c:colors[Math.random()*6|0],s:6+Math.random()*8,r:Math.random()*6,t:1.4});
+  }
+}
+function clap(power){
+  const now=performance.now();
+  count++;flash=.15;pop=1;burst(power);navigator.vibrate?.(40);
+  times.push(now);times=times.filter(t=>now-t<5000);
+}
+function listen(){
+  an.getFloatTimeDomainData(buf);
+  let peak=0;for(let i=0;i<buf.length;i++){const v=Math.abs(buf[i]);if(v>peak)peak=v}
+  const sens=+$('sens').value;
+  const thr=Math.max(.08,.55-sens*.045);          // العتبة حسب الحساسية
+  const now=performance.now();
+  if(peak>thr&&peak>floor*4&&now-lastClap>180){lastClap=now;clap(peak)}
+  if(peak<thr)floor+=(peak-floor)*.02;            // ضجيج الخلفية
+  level+=(peak-level)*.35;
+}
+let prev=0;
+function loop(t){
+  requestAnimationFrame(loop);
+  const dt=Math.min((t-prev)/1000,.05);prev=t;
+  listen();
+  g.clearRect(0,0,W,H);
+  if(flash>0){flash-=dt;g.fillStyle='rgba(255,255,255,'+flash*3+')';g.fillRect(0,0,W,H)}
+  parts=parts.filter(p=>{
+    p.dy+=900*dt;p.x+=p.dx*dt;p.y+=p.dy*dt;p.t-=dt;p.r+=dt*8;
+    g.save();g.translate(p.x,p.y);g.rotate(p.r);g.globalAlpha=Math.max(0,Math.min(1,p.t));
+    g.fillStyle=p.c;g.fillRect(-p.s/2,-p.s/4,p.s,p.s/2);g.restore();
+    return p.t>0;
+  });
+  g.globalAlpha=1;
+  // العدّاد
+  pop=Math.max(0,pop-dt*4);
+  g.textAlign='center';g.lineWidth=10;g.strokeStyle='#240046';g.fillStyle='#fff';
+  g.font='bold '+(120+pop*40|0)+'px system-ui';
+  g.strokeText(count,W/2,H*.3);g.fillText(count,W/2,H*.3);
+  g.font='bold 28px system-ui';g.lineWidth=6;
+  g.strokeText('👏 تصفيقة',W/2,H*.3+44);g.fillText('👏 تصفيقة',W/2,H*.3+44);
+  const rate=times.length?(times.length/5*60)|0:0;
+  g.font='bold 24px system-ui';
+  g.strokeText(rate+' في الدقيقة',W/2,H*.3+84);g.fillText(rate+' في الدقيقة',W/2,H*.3+84);
+  // مقياس الصوت
+  const bw=Math.min(W*.8,360),bx=(W-bw)/2,by=H-150-0;
+  g.fillStyle='#0008';g.beginPath();g.roundRect(bx,by,bw,22,11);g.fill();
+  g.fillStyle=level>.5?'#ff006e':level>.2?'#ffbe0b':'#06d6a0';
+  g.beginPath();g.roundRect(bx,by,Math.max(22,bw*Math.min(1,level*1.4)),22,11);g.fill();
+}
+$('reset').onclick=()=>{count=0;times=[]};
+$('go').onclick=async()=>{
+  $('go').disabled=true;$('msg').textContent='جاري التشغيل…';
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({
+      video:{facingMode:'user',width:640,height:480},
+      audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}
+    });
+    video.srcObject=stream;await video.play();document.body.prepend(video);
+    const ac=new AudioContext();await ac.resume();
+    an=ac.createAnalyser();an.fftSize=1024;buf=new Float32Array(an.fftSize);
+    ac.createMediaStreamSource(stream).connect(an);
+  }catch(e){
+    $('go').disabled=false;$('msg').textContent='اسمح للتطبيق بالكاميرا والميكروفون ثم اضغط ابدأ';return;
+  }
+  $('start').remove();requestAnimationFrame(loop);
+};
+</script>
+</body>
+</html>
